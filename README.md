@@ -1,95 +1,78 @@
-# :package_description
+# Filament Infolist Secret Entry
 
-[![Latest Version on Packagist](https://img.shields.io/packagist/v/:vendor_slug/:package_slug.svg?style=flat-square)](https://packagist.org/packages/:vendor_slug/:package_slug)
-[![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/:vendor_slug/:package_slug/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/:vendor_slug/:package_slug/actions?query=workflow%3Arun-tests+branch%3Amain)
-[![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/:vendor_slug/:package_slug/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/:vendor_slug/:package_slug/actions?query=workflow%3A"Fix+PHP+code+styling"+branch%3Amain)
-[![Total Downloads](https://img.shields.io/packagist/dt/:vendor_slug/:package_slug.svg?style=flat-square)](https://packagist.org/packages/:vendor_slug/:package_slug)
+A Filament infolist entry for masking sensitive text and revealing or copying it on request. The secret is retrieved through a Livewire request rather than included as visible text in the initial entry markup.
 
-<!--delete-->
----
-This repo can be used to scaffold a Filament plugin. Follow these steps to get started:
+> [!WARNING]
+> This package is not yet released. Verify its behavior and authorization in your application before relying on it to protect secrets.
 
-1. Press the "Use this template" button at the top of this repo to create a new repo with the contents of this skeleton.
-2. Run "php ./configure.php" to run a script that will replace all placeholders throughout all the files.
-3. Make something great!
----
-<!--/delete-->
+## Requirements
 
-This is where your description should go. Limit it to a paragraph or two. Consider adding a small example.
+- PHP 8.2 or newer and Filament 5, as declared in `composer.json`. The actual supported PHP and Laravel versions are also constrained by Filament and must be verified before release.
 
 ## Installation
 
-You can install the package via composer:
+After the package is published:
 
 ```bash
-composer require :vendor_slug/:package_slug
+composer require jszd2022/filament-infolist-secret-entry
 ```
 
-> [!IMPORTANT]
-> If you have not set up a custom theme and are using Filament Panels follow the instructions in the [Filament Docs](https://filamentphp.com/docs/4.x/styling/overview#creating-a-custom-theme) first.
+The entry uses an embedded view; it does not currently have package views, migrations, configuration, or frontend assets to publish.
 
-After setting up a custom theme add the plugin's views to your theme css file or your app's css file if using the standalone packages.
+## Translations
 
-```css
-@source '../../../../vendor/:vendor_slug/:package_slug/resources/**/*.blade.php';
-```
+The service provider is discovered automatically and registers the `filament-infolist-secret-entry` translation namespace. Translations are included for English (`en`), German (`de`), Hungarian (`hu`), Romanian (`ro`), Spanish (`es`), French (`fr`), and Italian (`it`). Other locales fall back according to your application's configured fallback locale.
 
-You can publish and run the migrations with:
+To customize the translations, publish them from your Laravel application's root:
 
 ```bash
-php artisan vendor:publish --tag=":package_slug-migrations"
-php artisan migrate
+php artisan vendor:publish --tag=filament-infolist-secret-entry
 ```
 
-You can publish the config file with:
-
-```bash
-php artisan vendor:publish --tag=":package_slug-config"
-```
-
-Optionally, you can publish the views using
-
-```bash
-php artisan vendor:publish --tag=":package_slug-views"
-```
-
-This is the contents of the published config file:
-
-```php
-return [
-];
-```
+Edit the published `lang/vendor/filament-infolist-secret-entry/{locale}/messages.php` files to override the included translations. To add a locale, copy an existing `messages.php` into a new locale directory at the same path and translate its values. Publishing is optional: you can also create these files manually. Avoid using `--force` when republishing unless you intend to overwrite your changes.
 
 ## Usage
 
+Add the entry to a Filament infolist schema:
+
 ```php
-$variable = new VendorName\Skeleton();
-echo $variable->echoPhrase('Hello, VendorName!');
+use Jszd\SecretEntry\Infolists\Components\SecretEntry;
+
+SecretEntry::make('api_key')
+    ->authorizeReveal('revealSecret')
+    ->maskingCharacter('●')
+    ->maskLength(12)
+    ->copyable();
 ```
 
+The example assumes the record's policy defines `revealSecret`. Without an explicit authorization setting, the entry checks the record policy's `view` ability; with no record, it permits retrieval by default. `authorizeReveal()` also accepts a boolean or a closure. Choose an authorization rule appropriate to your secrets; hiding a value in the interface is not a substitute for access control.
+
+The mask defaults to the length of a string value. Use `maskLength()` to avoid exposing its length. `hideAfter(10)` hides a revealed value after 10 seconds; without a positive delay it stays visible until manually hidden. The entry also supports `wrap()`, `size()`, `fontFamily()`, and Filament's copy options.
+
+Revealed and copied values reach the browser and can be retained by the user or clipboard; hiding them again cannot undo this. Ensure the secret is not exposed elsewhere in the page or Livewire state. Only use trusted `HtmlString` content: it is rendered as HTML when revealed.
+
 ## Testing
+
+To check that a Livewire component cannot retrieve a non-empty secret:
+
+```php
+use Jszd\SecretEntry\Testing\TestsSecretEntry;
+use Livewire\Livewire;
+
+TestsSecretEntry::assertCannotRetrieveSecret(
+    Livewire::test(MyInfolist::class),
+    'infolist.api_key',
+);
+```
+
+The second argument is the full Filament schema component key. This checks only that `retrieveSecret` returns `null`; an empty secret can also produce `null`, and this does not test the display or copy endpoints or prove overall security.
+
+To run the package's tests from a development checkout:
 
 ```bash
 composer test
 ```
 
-## Changelog
-
-Please see [CHANGELOG](CHANGELOG.md) for more information on what has changed recently.
-
-## Contributing
-
-Please see [CONTRIBUTING](.github/CONTRIBUTING.md) for details.
-
-## Security Vulnerabilities
-
-Please review [our security policy](.github/SECURITY.md) on how to report security vulnerabilities.
-
-## Credits
-
-- [:author_name](https://github.com/:author_username)
-- [All Contributors](../../contributors)
-
 ## License
 
-The MIT License (MIT). Please see [License File](LICENSE.md) for more information.
+The MIT License. See [LICENSE.md](LICENSE.md).

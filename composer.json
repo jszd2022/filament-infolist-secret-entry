@@ -1,32 +1,33 @@
 {
-    "name": ":vendor_slug/:package_slug",
-    "description": ":package_description",
+    "name": "jszd2022/filament-infolist-secret-entry",
+    "description": "This is my package filament-infolist-secret-entry",
     "keywords": [
-        ":vendor_name",
+        "jszd2022",
         "laravel",
         "filamentphp",
         "filament",
         "filament-plugin",
-        ":package_slug"
+        "infolist",
+        "infolist-entry",
+        "secret-entry",
+        "hidden-entry"
     ],
-    "homepage": "https://github.com/:vendor_slug/:package_slug",
+    "homepage": "https://github.com/jszd2022/filament-infolist-secret-entry",
     "support": {
-        "issues": "https://github.com/:vendor_slug/:package_slug/issues",
-        "source": "https://github.com/:vendor_slug/:package_slug"
+        "issues": "https://github.com/jszd2022/filament-infolist-secret-entry/issues",
+        "source": "https://github.com/jszd2022/filament-infolist-secret-entry"
     },
     "license": "MIT",
     "authors": [
         {
-            "name": ":author_name",
-            "email": "author@domain.com",
+            "name": "János-Széll Dávid",
+            "email": "99481700+jszd2022@users.noreply.github.com",
             "role": "Developer"
         }
     ],
     "require": {
         "php": "^8.2",
         "filament/filament": "^5.0",
-        "filament/forms": "^5.0",
-        "filament/tables": "^5.0",
         "spatie/laravel-package-tools": "^1.15.0"
     },
     "require-dev": {
@@ -43,13 +44,12 @@
     },
     "autoload": {
         "psr-4": {
-            "VendorName\\Skeleton\\": "src/",
-            "VendorName\\Skeleton\\Database\\Factories\\": "database/factories/"
+            "Jszd\\SecretEntry\\": "src/"
         }
     },
     "autoload-dev": {
         "psr-4": {
-            "VendorName\\Skeleton\\Tests\\": "tests/"
+            "Jszd\\SecretEntry\\Tests\\": "tests/"
         }
     },
     "scripts": {
@@ -64,11 +64,8 @@
     "extra": {
         "laravel": {
             "providers": [
-                "VendorName\\Skeleton\\SkeletonServiceProvider"
-            ],
-            "aliases": {
-                "Skeleton": "VendorName\\Skeleton\\Facades\\Skeleton"
-            }
+                "Jszd\\SecretEntry\\SecretEntryServiceProvider"
+            ]
         }
     },
     "config": {
