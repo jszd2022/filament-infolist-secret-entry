@@ -1,8 +1,8 @@
 # Filament Infolist Secret Entry
 
 [![Latest Version on Packagist](https://img.shields.io/packagist/v/jszd2022/filament-infolist-secret-entry.svg?style=flat-square)](https://packagist.org/packages/jszd2022/filament-infolist-secret-entry)
-[![GitHub Tests Action Status](https://img.shields.io/github/actions/workflow/status/jszd2022/filament-infolist-secret-entry/run-tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/jszd2022/filament-infolist-secret-entry/actions?query=workflow%3Arun-tests+branch%3Amain)
-[![GitHub Code Style Action Status](https://img.shields.io/github/actions/workflow/status/jszd2022/filament-infolist-secret-entry/fix-php-code-style-issues.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/jszd2022/filament-infolist-secret-entry/actions?query=workflow%3A"Fix+PHP+code+styling"+branch%3Amain)
+[![Tests](https://img.shields.io/github/actions/workflow/status/jszd2022/filament-infolist-secret-entry/tests.yml?branch=main&label=tests&style=flat-square)](https://github.com/jszd2022/filament-infolist-secret-entry/actions/workflows/tests.yml)
+[![Code style](https://img.shields.io/github/actions/workflow/status/jszd2022/filament-infolist-secret-entry/fix-code-style.yml?branch=main&label=code%20style&style=flat-square)](https://github.com/jszd2022/filament-infolist-secret-entry/actions/workflows/fix-code-style.yml)
 [![Total Downloads](https://img.shields.io/packagist/dt/jszd2022/filament-infolist-secret-entry.svg?style=flat-square)](https://packagist.org/packages/jszd2022/filament-infolist-secret-entry)
 
 A Filament infolist entry for masking sensitive text and revealing or copying it on request. The secret is retrieved through a Livewire request rather than included as visible text in the initial entry markup.
