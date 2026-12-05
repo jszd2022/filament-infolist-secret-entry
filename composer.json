@@ -1,6 +1,6 @@
 {
     "name": "jszd2022/filament-infolist-secret-entry",
-    "description": "This is my package filament-infolist-secret-entry",
+    "description": "A Filament infolist entry for masking, revealing, and copying secrets.",
     "keywords": [
         "jszd2022",
         "laravel",
