@@ -7,9 +7,6 @@
 
 A Filament infolist entry for masking sensitive text and revealing or copying it on request. The secret is retrieved through a Livewire request rather than included as visible text in the initial entry markup.
 
-> [!WARNING]
-> This package is not yet released. Verify its behavior and authorization in your application before relying on it to protect secrets.
-
 ## Requirements
 
 - PHP 8.2 or newer and Filament 5, as declared in `composer.json`. The actual supported PHP and Laravel versions are also constrained by Filament and must be verified before release.
