@@ -42,6 +42,8 @@ class SecretEntry extends Entry implements HasEmbeddedView
 
     protected string | bool | Closure | null $revealAuthorization = null;
 
+    protected ?Closure $formatStateUsing = null;
+
     /**
      * Define the callback or value used to determine whether the field may be revealed.
      * When string value is provided, it will be used as a policy name.
@@ -57,7 +59,7 @@ class SecretEntry extends Entry implements HasEmbeddedView
     #[Renderless]
     public function retrieveSecret(): ?string
     {
-        return $this->canRetrieveSecret() ? $this->stringifySecret($this->getConstantState()) : null;
+        return $this->canRetrieveSecret() ? $this->stringifySecret($this->getConstantState(), $this->getRelatedRecord()) : null;
     }
 
     #[Exposed]
@@ -69,8 +71,9 @@ class SecretEntry extends Entry implements HasEmbeddedView
         }
 
         $state = $this->getConstantState();
+        $relatedRecord = $this->getRelatedRecord();
 
-        return ['value' => $this->stringifySecret($state), 'html' => $state instanceof HtmlString];
+        return ['value' => $this->stringifySecret($state, $relatedRecord), 'html' => $state instanceof HtmlString];
     }
 
     #[Exposed]
@@ -82,8 +85,9 @@ class SecretEntry extends Entry implements HasEmbeddedView
         }
 
         $state = $this->getConstantState();
+        $relatedRecord = $this->getRelatedRecord();
 
-        return $this->getCopyableState($state) ?? $this->stringifySecret($state);
+        return $this->getCopyableState($state, $relatedRecord) ?? $this->stringifySecret($state, $relatedRecord);
     }
 
     protected function canRetrieveSecret(): bool
@@ -117,8 +121,12 @@ class SecretEntry extends Entry implements HasEmbeddedView
             || $value instanceof Stringable && ! $value instanceof Collection;
     }
 
-    protected function stringifySecret(mixed $state): ?string
+    protected function stringifySecret(mixed $state, ?Model $relatedRecord): ?string
     {
+        $state = $this->evaluate($this->formatStateUsing ?? $state, [
+            'state' => $state,
+            'relatedRecord' => $relatedRecord,
+        ]);
 
         if (! (empty($state) || $this->isString($state) || $this->isStringableIterable($state))) {
             return null;
@@ -214,6 +222,13 @@ class SecretEntry extends Entry implements HasEmbeddedView
         }
 
         return $size === 'base' ? TextSize::Medium : $size;
+    }
+
+    public function formatStateUsing(?Closure $callback): static
+    {
+        $this->formatStateUsing = $callback;
+
+        return $this;
     }
 
     public function toEmbeddedHtml(): string
