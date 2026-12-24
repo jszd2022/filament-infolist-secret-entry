@@ -4,13 +4,15 @@ namespace Jszd\SecretEntry\Tests\Feature;
 
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
-
+use Filament\Facades\Filament;
+use Filament\Panel;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
@@ -133,7 +135,7 @@ class SecretEntryDeniedHarness extends Component implements HasSchemas
     }
 }
 
-class SecretEntryConfirmationHarness extends Component implements HasSchemas, HasActions
+class SecretEntryConfirmationHarness extends Component implements HasActions, HasSchemas
 {
     use InteractsWithActions;
     use InteractsWithSchemas;
@@ -142,7 +144,6 @@ class SecretEntryConfirmationHarness extends Component implements HasSchemas, Ha
     {
         request()->setLaravelSession(session()->driver());
     }
-
 
     public function infolist(Schema $schema): Schema
     {
@@ -164,7 +165,7 @@ class SecretEntryTest extends TestCase
 {
     public function test_confirmation_cancellation_and_expiry_do_not_release_a_secret(): void
     {
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        Filament::setCurrentPanel(Panel::make()->id('test'));
         $user = new User;
         $user->id = 789;
         $user->password = Hash::make('correct-password');
@@ -183,7 +184,7 @@ class SecretEntryTest extends TestCase
     public function test_confirmation_uses_the_filament_guard(): void
     {
         config()->set('auth.guards.admin', config('auth.guards.web'));
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test')->authGuard('admin'));
+        Filament::setCurrentPanel(Panel::make()->id('test')->authGuard('admin'));
         $web = new User;
         $web->id = 111;
         $web->password = Hash::make('web-password');
@@ -197,9 +198,10 @@ class SecretEntryTest extends TestCase
         $component->set('mountedActions.0.data.password', 'admin-password')->call('callMountedAction')->assertHasNoErrors()
             ->assertDispatched('secret-password-confirmed', key: 'infolist.secret', token: 'admin');
     }
+
     public function test_confirmation_action_validates_password_and_updates_session(): void
     {
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        Filament::setCurrentPanel(Panel::make()->id('test'));
         $user = new User;
         $user->id = 123;
         $user->password = Hash::make('correct-password');
@@ -219,7 +221,7 @@ class SecretEntryTest extends TestCase
 
     public function test_confirmation_action_rate_limits_across_entries(): void
     {
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        Filament::setCurrentPanel(Panel::make()->id('test'));
         $user = new User;
         $user->id = 456;
         $user->password = Hash::make('correct-password');
@@ -235,9 +237,10 @@ class SecretEntryTest extends TestCase
         $this->assertNull(session('auth.password_confirmed_at'));
         RateLimiter::clear('secret-entry-confirm:' . hash('sha256', 'web|456'));
     }
+
     public function test_password_confirmation_is_enforced_on_all_retrieval_methods(): void
     {
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        Filament::setCurrentPanel(Panel::make()->id('test'));
         $this->actingAs(new User);
         $component = Livewire::test(SecretEntryConfirmationHarness::class);
         $this->assertStringContainsString('fi-icon-btn', $component->html());
@@ -263,7 +266,7 @@ class SecretEntryTest extends TestCase
 
     public function test_password_confirmation_requires_an_authenticated_user(): void
     {
-        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        Filament::setCurrentPanel(Panel::make()->id('test'));
         session()->put('auth.password_confirmed_at', time());
         Livewire::test(SecretEntryConfirmationHarness::class)
             ->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecret')->assertReturned(null);
@@ -273,7 +276,7 @@ class SecretEntryTest extends TestCase
     {
         $this->actingAs(new User);
         $request = app('request');
-        app()->instance('request', \Illuminate\Http\Request::create('/'));
+        app()->instance('request', Request::create('/'));
 
         try {
             $this->assertFalse(SecretEntryAuthorizationProbe::make('secret')->passwordConfirmation()->checkPasswordConfirmation());
@@ -281,6 +284,7 @@ class SecretEntryTest extends TestCase
             app()->instance('request', $request);
         }
     }
+
     public function test_package_translations_and_fallback(): void
     {
         app()->setFallbackLocale('en');
