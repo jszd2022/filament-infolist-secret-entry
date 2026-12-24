@@ -42,10 +42,13 @@ use Jszd\SecretEntry\Infolists\Components\SecretEntry;
 
 SecretEntry::make('api_key')
     ->authorizeReveal('revealSecret')
+    ->passwordConfirmation()
     ->maskingCharacter('●')
     ->maskLength(12)
     ->copyable();
 ```
+
+`passwordConfirmation()` is optional and disabled by default. When enabled, revealing or copying a secret prompts for the current password using the active Filament guard if the user's password confirmation has expired. Successful confirmation is stored in the Laravel session for the duration configured by `auth.password_timeout` (three hours by default). Confirmation is checked server-side for secret retrieval, including direct Livewire calls, and is rate-limited to five attempts per minute per user and guard. It supplements, but does not replace, `authorizeReveal()`.
 
 The example assumes the record's policy defines `revealSecret`. Without an explicit authorization setting, the entry checks the record policy's `view` ability; with no record, it permits retrieval by default. `authorizeReveal()` also accepts a boolean or a closure. Choose an authorization rule appropriate to your secrets; hiding a value in the interface is not a substitute for access control.
 

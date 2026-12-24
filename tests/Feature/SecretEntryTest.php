@@ -2,6 +2,9 @@
 
 namespace Jszd\SecretEntry\Tests\Feature;
 
+use Filament\Actions\Concerns\InteractsWithActions;
+use Filament\Actions\Contracts\HasActions;
+
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
 use Filament\Schemas\Contracts\HasSchemas;
@@ -9,6 +12,8 @@ use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
 use Jszd\SecretEntry\Infolists\Components\SecretEntry;
 use Jszd\SecretEntry\Tests\TestCase;
@@ -20,6 +25,11 @@ class SecretEntryAuthorizationProbe extends SecretEntry
     public function checkAuthorization(?Model $record): bool
     {
         return $this->isRevealAuthorized($record);
+    }
+
+    public function checkPasswordConfirmation(): bool
+    {
+        return $this->hasConfirmedPassword();
     }
 }
 
@@ -123,8 +133,154 @@ class SecretEntryDeniedHarness extends Component implements HasSchemas
     }
 }
 
+class SecretEntryConfirmationHarness extends Component implements HasSchemas, HasActions
+{
+    use InteractsWithActions;
+    use InteractsWithSchemas;
+
+    public function boot(): void
+    {
+        request()->setLaravelSession(session()->driver());
+    }
+
+
+    public function infolist(Schema $schema): Schema
+    {
+        return $schema->components([
+            SecretEntry::make('secret')->state('protected-secret')->copyable()->passwordConfirmation(),
+            SecretEntry::make('second')->state('second-secret')->copyable()->passwordConfirmation(),
+            SecretEntry::make('denied')->state('protected-secret')->copyable()->passwordConfirmation()->authorizeReveal(false),
+            SecretEntry::make('not-copyable')->state('protected-secret')->passwordConfirmation(),
+        ]);
+    }
+
+    public function render(): string
+    {
+        return '<div>{{ $this->infolist }}</div>';
+    }
+}
+
 class SecretEntryTest extends TestCase
 {
+    public function test_confirmation_cancellation_and_expiry_do_not_release_a_secret(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        $user = new User;
+        $user->id = 789;
+        $user->password = Hash::make('correct-password');
+        $this->actingAs($user);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        $component->call('mountAction', 'confirmSecretPassword', ['token' => 'cancelled'], ['schemaComponent' => 'infolist.secret']);
+        $component->call('unmountAction')->assertNotDispatched('secret-password-confirmed');
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecretForDisplay')->assertReturned(null);
+        $component->call('mountAction', 'confirmSecretPassword', ['token' => 'second'], ['schemaComponent' => 'infolist.second']);
+        $component->set('mountedActions.0.data.password', 'correct-password')->call('callMountedAction')
+            ->assertDispatched('secret-password-confirmed', key: 'infolist.second', token: 'second');
+        session()->put('auth.password_confirmed_at', time() - config('auth.password_timeout', 10800) - 1);
+        $component->call('callSchemaComponentMethod', 'infolist.second', 'retrieveSecretForCopy')->assertReturned(null);
+    }
+
+    public function test_confirmation_uses_the_filament_guard(): void
+    {
+        config()->set('auth.guards.admin', config('auth.guards.web'));
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test')->authGuard('admin'));
+        $web = new User;
+        $web->id = 111;
+        $web->password = Hash::make('web-password');
+        $admin = new User;
+        $admin->id = 222;
+        $admin->password = Hash::make('admin-password');
+        $this->actingAs($web, 'web')->actingAs($admin, 'admin');
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        $component->call('mountAction', 'confirmSecretPassword', ['token' => 'admin'], ['schemaComponent' => 'infolist.secret']);
+        $component->set('mountedActions.0.data.password', 'web-password')->call('callMountedAction')->assertHasErrors();
+        $component->set('mountedActions.0.data.password', 'admin-password')->call('callMountedAction')->assertHasNoErrors()
+            ->assertDispatched('secret-password-confirmed', key: 'infolist.secret', token: 'admin');
+    }
+    public function test_confirmation_action_validates_password_and_updates_session(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        $user = new User;
+        $user->id = 123;
+        $user->password = Hash::make('correct-password');
+        $this->actingAs($user);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'needsPasswordConfirmation')->assertReturned(true);
+        $component->call('mountAction', 'confirmSecretPassword', ['token' => 'first'], ['schemaComponent' => 'infolist.secret']);
+        $component->set('mountedActions.0.data.password', 'wrong');
+        $component->call('callMountedAction')->assertHasErrors();
+        $this->assertNull(session('auth.password_confirmed_at'));
+        $component->set('mountedActions.0.data.password', 'correct-password');
+        $component->call('callMountedAction')->assertHasNoErrors()->assertDispatched('secret-password-confirmed', key: 'infolist.secret', token: 'first');
+        $this->assertNotNull(session('auth.password_confirmed_at'));
+        $component->call('callSchemaComponentMethod', 'infolist.second', 'retrieveSecret')->assertReturned('second-secret');
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'needsPasswordConfirmation')->assertReturned(false);
+    }
+
+    public function test_confirmation_action_rate_limits_across_entries(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        $user = new User;
+        $user->id = 456;
+        $user->password = Hash::make('correct-password');
+        $this->actingAs($user);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        for ($i = 0; $i < 5; $i++) {
+            $component->call('mountAction', 'confirmSecretPassword', ['token' => (string) $i], ['schemaComponent' => 'infolist.secret']);
+            $component->set('mountedActions.0.data.password', 'wrong')->call('callMountedAction')->assertHasErrors();
+            $component->call('unmountAction');
+        }
+        $component->call('mountAction', 'confirmSecretPassword', ['token' => 'other'], ['schemaComponent' => 'infolist.second']);
+        $component->set('mountedActions.0.data.password', 'correct-password')->call('callMountedAction')->assertHasErrors();
+        $this->assertNull(session('auth.password_confirmed_at'));
+        RateLimiter::clear('secret-entry-confirm:' . hash('sha256', 'web|456'));
+    }
+    public function test_password_confirmation_is_enforced_on_all_retrieval_methods(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        $this->actingAs(new User);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        $this->assertStringContainsString('fi-icon-btn', $component->html());
+
+        foreach (['retrieveSecret', 'retrieveSecretForDisplay', 'retrieveSecretForCopy'] as $method) {
+            $component->call('callSchemaComponentMethod', 'infolist.secret', $method)->assertReturned(null);
+        }
+
+        $this->withSession(['auth.password_confirmed_at' => time()]);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecret')->assertReturned('protected-secret');
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecretForDisplay')->assertReturned(['value' => 'protected-secret', 'html' => false]);
+        $component->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecretForCopy')->assertReturned('protected-secret');
+        $component->call('callSchemaComponentMethod', 'infolist.denied', 'retrieveSecret')->assertReturned(null);
+        $component->call('callSchemaComponentMethod', 'infolist.not-copyable', 'retrieveSecretForCopy')->assertReturned(null);
+
+        $this->withSession(['auth.password_confirmed_at' => time() - config('auth.password_timeout', 10800) - 1]);
+        $component = Livewire::test(SecretEntryConfirmationHarness::class);
+        foreach (['retrieveSecret', 'retrieveSecretForDisplay', 'retrieveSecretForCopy'] as $method) {
+            $component->call('callSchemaComponentMethod', 'infolist.secret', $method)->assertReturned(null);
+        }
+    }
+
+    public function test_password_confirmation_requires_an_authenticated_user(): void
+    {
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Panel::make()->id('test'));
+        session()->put('auth.password_confirmed_at', time());
+        Livewire::test(SecretEntryConfirmationHarness::class)
+            ->call('callSchemaComponentMethod', 'infolist.secret', 'retrieveSecret')->assertReturned(null);
+    }
+
+    public function test_password_confirmation_requires_a_session(): void
+    {
+        $this->actingAs(new User);
+        $request = app('request');
+        app()->instance('request', \Illuminate\Http\Request::create('/'));
+
+        try {
+            $this->assertFalse(SecretEntryAuthorizationProbe::make('secret')->passwordConfirmation()->checkPasswordConfirmation());
+        } finally {
+            app()->instance('request', $request);
+        }
+    }
     public function test_package_translations_and_fallback(): void
     {
         app()->setFallbackLocale('en');

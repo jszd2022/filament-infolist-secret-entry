@@ -3,6 +3,9 @@
 namespace Jszd\SecretEntry\Infolists\Components;
 
 use Closure;
+use Filament\Actions\Action;
+use Filament\Facades\Filament;
+use Filament\Forms\Components\TextInput;
 use Filament\Forms\View\FormsIconAlias;
 use Filament\Infolists\Components\Entry;
 use Filament\Schemas\Schema;
@@ -18,8 +21,10 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\HtmlString;
 use Illuminate\Support\Js;
+use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Renderless;
 use Stringable;
 
@@ -44,6 +49,79 @@ class SecretEntry extends Entry implements HasEmbeddedView
 
     protected ?Closure $formatStateUsing = null;
 
+    protected bool | Closure $requiresPasswordConfirmation = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->registerActions([
+            Action::make('confirmSecretPassword')
+                ->modalHeading(__('filament-panels::auth/pages/edit-profile.form.current_password.label'))
+                ->schema(fn (): array => [
+                    TextInput::make('password')->label(__('filament-panels::auth/pages/edit-profile.form.current_password.label'))
+                        ->password()->required()->currentPassword(guard: Filament::getAuthGuard()),
+                ])
+                ->beforeFormValidated(function (): void {
+                    $user = auth(Filament::getAuthGuard())->user();
+                    if (! $user || ! request()->hasSession() || ! $this->canRetrieveSecret() || ! $this->evaluate($this->requiresPasswordConfirmation)) {
+                        throw ValidationException::withMessages(['password' => __('auth.failed')]);
+                    }
+
+                    $key = $this->passwordConfirmationRateLimitKey();
+                    if (RateLimiter::tooManyAttempts($key, 5)) {
+                        throw ValidationException::withMessages(['password' => __('auth.throttle', ['seconds' => RateLimiter::availableIn($key), 'minutes' => 1])]);
+                    }
+                    RateLimiter::hit($key, 60);
+                })
+                ->action(function (array $arguments): void {
+                    if (! request()->hasSession() || ! auth(Filament::getAuthGuard())->check() || ! $this->canRetrieveSecret() || ! $this->evaluate($this->requiresPasswordConfirmation)) {
+                        return;
+                    }
+
+                    RateLimiter::clear($this->passwordConfirmationRateLimitKey());
+                    request()->session()->put('auth.password_confirmed_at', time());
+                    $this->getLivewire()->dispatch('secret-password-confirmed', key: $this->getKey(), token: $arguments['token'] ?? null);
+                }),
+        ]);
+    }
+
+    protected function passwordConfirmationRateLimitKey(): string
+    {
+        $user = auth(Filament::getAuthGuard())->user();
+
+        return 'secret-entry-confirm:' . hash('sha256', Filament::getAuthGuard() . '|' . $user->getAuthIdentifier());
+    }
+
+    #[Exposed]
+    #[Renderless]
+    public function needsPasswordConfirmation(): bool
+    {
+        return $this->canRetrieveSecret() && ! $this->hasConfirmedPassword() && $this->evaluate($this->requiresPasswordConfirmation) && request()->hasSession() && auth(Filament::getAuthGuard())->check();
+    }
+
+    public function passwordConfirmation(bool | Closure $condition = true): static
+    {
+        $this->requiresPasswordConfirmation = $condition;
+
+        return $this;
+    }
+
+    protected function hasConfirmedPassword(): bool
+    {
+        if (! $this->evaluate($this->requiresPasswordConfirmation)) {
+            return true;
+        }
+
+        if (! request()->hasSession() || ! auth(Filament::getAuthGuard())->check()) {
+            return false;
+        }
+
+        $confirmedAt = request()->session()->get('auth.password_confirmed_at');
+
+        return is_numeric($confirmedAt) && (time() - (int) $confirmedAt) <= config('auth.password_timeout', 10800);
+    }
+
     /**
      * Define the callback or value used to determine whether the field may be revealed.
      * When string value is provided, it will be used as a policy name.
@@ -59,14 +137,14 @@ class SecretEntry extends Entry implements HasEmbeddedView
     #[Renderless]
     public function retrieveSecret(): ?string
     {
-        return $this->canRetrieveSecret() ? $this->stringifySecret($this->getConstantState(), $this->getRelatedRecord()) : null;
+        return $this->canRetrieveSecret() && $this->hasConfirmedPassword() ? $this->stringifySecret($this->getConstantState(), $this->getRelatedRecord()) : null;
     }
 
     #[Exposed]
     #[Renderless]
     public function retrieveSecretForDisplay(): ?array
     {
-        if (! $this->canRetrieveSecret()) {
+        if (! $this->canRetrieveSecret() || ! $this->hasConfirmedPassword()) {
             return null;
         }
 
@@ -80,7 +158,7 @@ class SecretEntry extends Entry implements HasEmbeddedView
     #[Renderless]
     public function retrieveSecretForCopy(): ?string
     {
-        if (! $this->canRetrieveSecret() || ! $this->isCopyable(null)) {
+        if (! $this->canRetrieveSecret() || ! $this->hasConfirmedPassword() || ! $this->isCopyable(null)) {
             return null;
         }
 
@@ -269,9 +347,30 @@ class SecretEntry extends Entry implements HasEmbeddedView
 
         $alpine = <<<JS
             {
-                value: null, isHtml: false, busy: false, error: false, copying: false, copyStatus: '', timer: null, generation: 0,
+                value: null, isHtml: false, busy: false, error: false, copying: false, copyStatus: '', timer: null, generation: 0, pending: null,
+                async confirm(operation) {
+                    if (this.pending) return true;
+                    if (!await this.\$wire.callSchemaComponentMethod($key, 'needsPasswordConfirmation')) return false;
+                    const token = crypto.randomUUID();
+                    this.pending = { operation, token };
+                    try {
+                        await this.\$wire.mountAction('confirmSecretPassword', { token }, { schemaComponent: $key });
+                    } catch (error) {
+                        this.pending = null;
+                        throw error;
+                    }
+                    return true;
+                },
+                resume(event) {
+                    if (event.detail.key !== $key || !this.pending || event.detail.token !== this.pending.token) return;
+                    const operation = this.pending.operation;
+                    this.pending = null;
+                    if (operation === 'reveal') this.reveal();
+                    else if (operation === 'copy') this.copy();
+                },
                 hide() {
                     this.generation++;
+                    this.pending = null;
                     clearTimeout(this.timer);
                     this.value = null;
                     this.isHtml = false;
@@ -282,8 +381,12 @@ class SecretEntry extends Entry implements HasEmbeddedView
                     this.copying = true;
                     this.copyStatus = '';
                     try {
+                        if (await this.confirm('copy')) return false;
                         const value = await this.\$wire.callSchemaComponentMethod($key, 'retrieveSecretForCopy');
-                        if (typeof value !== 'string') throw new Error();
+                        if (typeof value !== 'string') {
+                            if (await this.confirm('copy')) return false;
+                            throw new Error();
+                        }
                         await navigator.clipboard.writeText(value);
                         this.copyStatus = 'success';
                         return true;
@@ -300,9 +403,13 @@ class SecretEntry extends Entry implements HasEmbeddedView
                     this.error = false;
                     const generation = this.generation;
                     try {
+                        if (await this.confirm('reveal')) return;
                         const result = await this.\$wire.callSchemaComponentMethod($key, 'retrieveSecretForDisplay');
                         if (generation !== this.generation) return;
-                        if (!result || typeof result.value !== 'string' || typeof result.html !== 'boolean') throw new Error();
+                        if (!result || typeof result.value !== 'string' || typeof result.html !== 'boolean') {
+                            if (await this.confirm('reveal')) return;
+                            throw new Error();
+                        }
                         this.isHtml = result.html;
                         this.value = result.value;
                         if ({$hideAfter} > 0) this.timer = setTimeout(() => this.hide(), $hideAfter);
@@ -315,7 +422,7 @@ class SecretEntry extends Entry implements HasEmbeddedView
             }
             JS;
         ob_start(); ?>
-        <div <?= $attributes->toHtml() ?> x-data="<?= e($alpine) ?>">
+        <div <?= $attributes->toHtml() ?> x-data="<?= e($alpine) ?>" x-on:secret-password-confirmed.window="resume($event)" x-on:modal-closed.window="if ($event.detail.id.startsWith('fi-' + $wire.$id + '-action-')) pending = null">
             <div
                 style="display: inline-flex; align-items: center;<?= $this->canWrap() ? ' max-width: 100%; min-width: 0;' : '' ?>">
                 <span<?= $this->canWrap() ? ' style="min-width: 0; overflow-wrap: anywhere;"' : '' ?>>
