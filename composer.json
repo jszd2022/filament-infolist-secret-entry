@@ -74,6 +74,17 @@
             "composer/package-versions-deprecated": true,
             "pestphp/pest-plugin": true,
             "phpstan/extension-installer": true
+        },
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-fzw3-cjhk-3239": {
+                        "on-block": true,
+                        "on-audit": false,
+                        "reason": "Blocked by filament/actions ^5.0 constraint; revisit once patched"
+                    }
+                }
+            }
         }
     },
     "minimum-stability": "dev",
